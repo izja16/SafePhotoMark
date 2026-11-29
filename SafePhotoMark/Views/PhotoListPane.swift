@@ -39,7 +39,7 @@ struct PhotoListPane: View {
             } else {
                 List(selection: selectionBinding) {
                     ForEach(model.photos) { item in
-                        PhotoRow(item: item)
+                        PhotoRow(item: item, showsRedactionBadge: model.redactionEnabled)
                             .tag(item.id)
                             .contextMenu {
                                 Button(L10n.string(.showInFinder)) {
@@ -83,6 +83,7 @@ struct PhotoListPane: View {
 
 struct PhotoRow: View {
     let item: PhotoItem
+    var showsRedactionBadge = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -102,6 +103,11 @@ struct PhotoRow: View {
             }
             .frame(width: 40, height: 40)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                if showsRedactionBadge {
+                    redactionBadge
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.filename)
@@ -126,6 +132,27 @@ struct PhotoRow: View {
             return Color.green
         case .failed:
             return Color.red
+        }
+    }
+
+    @ViewBuilder
+    private var redactionBadge: some View {
+        let count = item.redaction.regions.count
+        if count > 0 {
+            Text("\(count)")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(Color.accentColor, in: Capsule())
+                .padding(2)
+        } else if item.autoDetectionCount == 0 {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(3)
+                .background(Color.secondary, in: Circle())
+                .padding(2)
         }
     }
 }

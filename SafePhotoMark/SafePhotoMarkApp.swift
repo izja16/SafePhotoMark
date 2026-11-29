@@ -39,6 +39,25 @@ struct SafePhotoMarkApp: App {
                     AboutPanel.present()
                 }
             }
+            CommandGroup(replacing: .undoRedo) {
+                Button(L10n.string(.undo)) {
+                    model.undoRedaction()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!model.canUndoRedaction)
+
+                Button(L10n.string(.redo)) {
+                    model.redoRedaction()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.canRedoRedaction)
+
+                Button(L10n.string(.deleteRegion)) {
+                    model.deleteSelectedRegion()
+                }
+                .keyboardShortcut(.delete, modifiers: [])
+                .disabled(!model.canDeleteSelectedRegion)
+            }
             CommandGroup(replacing: .newItem) {
                 Button(L10n.string(.choosePhotos)) {
                     model.choosePhotos()

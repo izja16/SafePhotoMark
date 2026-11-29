@@ -11,6 +11,16 @@ struct SettingsSnapshot: Codable, Equatable, Sendable {
     var playCompletionSound: Bool
     var stripMetadata: Bool
     var randomRename: Bool
+    var blurEnabled: Bool
+    var blurRadiusPercent: Double
+    var redactionEnabled: Bool
+    var watermarkEnabled: Bool
+    var redactionTool: RedactionTool
+    var redactionEffectKind: RedactionEffectKind
+    var mosaicPercent: Double
+    var fillColor: OpaqueColor
+    var brushWidthPercent: Double
+    var autoDetectFaces: Bool
 
     static let defaultValue = SettingsSnapshot(
         sizePercent: WatermarkCompositor.defaultSizePercent,
@@ -21,8 +31,84 @@ struct SettingsSnapshot: Codable, Equatable, Sendable {
         quality: 0.95,
         playCompletionSound: true,
         stripMetadata: true,
-        randomRename: false
+        randomRename: false,
+        blurEnabled: false,
+        blurRadiusPercent: BlurSettings.defaultRadiusPercent,
+        redactionEnabled: false,
+        watermarkEnabled: true,
+        redactionTool: .rectangle,
+        redactionEffectKind: .mosaic,
+        mosaicPercent: RedactionSettings.defaultMosaicPercent,
+        fillColor: .black,
+        brushWidthPercent: RedactionSettings.defaultBrushPercent,
+        autoDetectFaces: true
     )
+
+    init(
+        sizePercent: Double,
+        position: WatermarkPosition,
+        watermarkMode: WatermarkMode,
+        opacity: Double,
+        outputFormat: OutputFormat,
+        quality: Double,
+        playCompletionSound: Bool,
+        stripMetadata: Bool,
+        randomRename: Bool,
+        blurEnabled: Bool = false,
+        blurRadiusPercent: Double = BlurSettings.defaultRadiusPercent,
+        redactionEnabled: Bool = false,
+        watermarkEnabled: Bool = true,
+        redactionTool: RedactionTool = .rectangle,
+        redactionEffectKind: RedactionEffectKind = .mosaic,
+        mosaicPercent: Double = RedactionSettings.defaultMosaicPercent,
+        fillColor: OpaqueColor = .black,
+        brushWidthPercent: Double = RedactionSettings.defaultBrushPercent,
+        autoDetectFaces: Bool = true
+    ) {
+        self.sizePercent = sizePercent
+        self.position = position
+        self.watermarkMode = watermarkMode
+        self.opacity = opacity
+        self.outputFormat = outputFormat
+        self.quality = quality
+        self.playCompletionSound = playCompletionSound
+        self.stripMetadata = stripMetadata
+        self.randomRename = randomRename
+        self.blurEnabled = blurEnabled
+        self.blurRadiusPercent = blurRadiusPercent
+        self.redactionEnabled = redactionEnabled
+        self.watermarkEnabled = watermarkEnabled
+        self.redactionTool = redactionTool
+        self.redactionEffectKind = redactionEffectKind
+        self.mosaicPercent = mosaicPercent
+        self.fillColor = fillColor
+        self.brushWidthPercent = brushWidthPercent
+        self.autoDetectFaces = autoDetectFaces
+    }
+
+    init(from decoder: Decoder) throws {
+        let defaults = SettingsSnapshot.defaultValue
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sizePercent = try container.decode(Double.self, forKey: .sizePercent)
+        position = try container.decode(WatermarkPosition.self, forKey: .position)
+        watermarkMode = try container.decode(WatermarkMode.self, forKey: .watermarkMode)
+        opacity = try container.decode(Double.self, forKey: .opacity)
+        outputFormat = try container.decode(OutputFormat.self, forKey: .outputFormat)
+        quality = try container.decode(Double.self, forKey: .quality)
+        playCompletionSound = try container.decode(Bool.self, forKey: .playCompletionSound)
+        stripMetadata = try container.decode(Bool.self, forKey: .stripMetadata)
+        randomRename = try container.decode(Bool.self, forKey: .randomRename)
+        blurEnabled = try container.decodeIfPresent(Bool.self, forKey: .blurEnabled) ?? defaults.blurEnabled
+        blurRadiusPercent = try container.decodeIfPresent(Double.self, forKey: .blurRadiusPercent) ?? defaults.blurRadiusPercent
+        redactionEnabled = try container.decodeIfPresent(Bool.self, forKey: .redactionEnabled) ?? defaults.redactionEnabled
+        watermarkEnabled = try container.decodeIfPresent(Bool.self, forKey: .watermarkEnabled) ?? defaults.watermarkEnabled
+        redactionTool = try container.decodeIfPresent(RedactionTool.self, forKey: .redactionTool) ?? defaults.redactionTool
+        redactionEffectKind = try container.decodeIfPresent(RedactionEffectKind.self, forKey: .redactionEffectKind) ?? defaults.redactionEffectKind
+        mosaicPercent = try container.decodeIfPresent(Double.self, forKey: .mosaicPercent) ?? defaults.mosaicPercent
+        fillColor = try container.decodeIfPresent(OpaqueColor.self, forKey: .fillColor) ?? defaults.fillColor
+        brushWidthPercent = try container.decodeIfPresent(Double.self, forKey: .brushWidthPercent) ?? defaults.brushWidthPercent
+        autoDetectFaces = try container.decodeIfPresent(Bool.self, forKey: .autoDetectFaces) ?? defaults.autoDetectFaces
+    }
 }
 
 /// Centralizes UserDefaults keys, the remember-settings flag, the settings
@@ -117,6 +203,15 @@ final class SettingsStore {
         }
         if !(0.5 ... 1.0).contains(value.quality) {
             value.quality = SettingsSnapshot.defaultValue.quality
+        }
+        if !BlurSettings.radiusPercentRange.contains(value.blurRadiusPercent) {
+            value.blurRadiusPercent = SettingsSnapshot.defaultValue.blurRadiusPercent
+        }
+        if !RedactionSettings.mosaicPercentRange.contains(value.mosaicPercent) {
+            value.mosaicPercent = SettingsSnapshot.defaultValue.mosaicPercent
+        }
+        if !RedactionSettings.brushPercentRange.contains(value.brushWidthPercent) {
+            value.brushWidthPercent = SettingsSnapshot.defaultValue.brushWidthPercent
         }
         return value
     }

@@ -13,9 +13,10 @@ enum BatchProcessor {
         source: URL,
         destination: URL,
         format: OutputFormat,
-        watermark: WatermarkPayload,
+        watermark: WatermarkPayload?,
         settings: ExportSettings,
         placement: WatermarkPlacement?,
+        regions: [RedactionRegion] = [],
         isCancelled: @escaping () -> Bool = { Task.isCancelled }
     ) throws -> URL {
         func throwIfCancelled() throws {
@@ -25,34 +26,54 @@ enum BatchProcessor {
         }
 
         try throwIfCancelled()
-        // Export path: skip flattenToSRGB; compose already redraws into sRGB.
+        // Export path: skip flattenToSRGB; the pipeline redraws into sRGB.
         let decoded = try ImageDecoder.decodeRaw(url: source)
+        let current = decoded.cgImage
 
         try throwIfCancelled()
-        let canvas = CGSize(width: decoded.cgImage.width, height: decoded.cgImage.height)
-        let markSize = WatermarkCompositor.markSize(
-            canvas: canvas,
-            percent: settings.sizePercent,
-            aspect: watermark.aspectRatio
-        )
-        let markImage = try watermark.cgImage(targetWidth: markSize.width)
-
-        var rng = SystemRandomNumberGenerator()
-        let rect = WatermarkCompositor.resolvePlacement(
-            canvas: canvas,
-            mark: markSize,
-            position: settings.position,
-            random: settings.watermarkMode.placesRandomly,
-            existing: placement,
-            rng: &rng
-        ).rect
+        var blurStep: ImagePipeline.BlurStep?
+        if settings.blurEnabled {
+            let mask = try BackgroundBlur.makeBlurMask(for: current)
+            blurStep = ImagePipeline.BlurStep(
+                mask: SendableCGImage(image: mask),
+                radiusPercent: settings.blurRadiusPercent
+            )
+        }
 
         try throwIfCancelled()
-        let composed = try WatermarkCompositor.compose(
-            base: decoded.cgImage,
-            watermark: markImage,
-            rectTopLeft: rect,
-            opacity: settings.opacity,
+        let appliedRegions = settings.redactionEnabled ? regions : []
+
+        var watermarkStep: ImagePipeline.WatermarkStep?
+        if settings.watermarkEnabled, let watermark {
+            let canvas = CGSize(width: current.width, height: current.height)
+            let markSize = WatermarkCompositor.markSize(
+                canvas: canvas,
+                percent: settings.sizePercent,
+                aspect: watermark.aspectRatio
+            )
+            let markImage = try watermark.cgImage(targetWidth: markSize.width)
+            var rng = SystemRandomNumberGenerator()
+            let rect = WatermarkCompositor.resolvePlacement(
+                canvas: canvas,
+                mark: markSize,
+                position: settings.position,
+                random: settings.watermarkMode.placesRandomly,
+                existing: placement,
+                rng: &rng
+            ).rect
+            watermarkStep = ImagePipeline.WatermarkStep(
+                image: SendableCGImage(image: markImage),
+                rectTopLeft: rect,
+                opacity: settings.opacity
+            )
+        }
+
+        try throwIfCancelled()
+        let composed = try ImagePipeline.apply(
+            base: current,
+            blur: blurStep,
+            regions: appliedRegions,
+            watermark: watermarkStep,
             format: format
         )
 

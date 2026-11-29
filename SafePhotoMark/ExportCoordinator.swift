@@ -4,6 +4,7 @@ struct ExportWorkItem: Sendable {
     let id: UUID
     let url: URL
     let placement: WatermarkPlacement?
+    let regions: [RedactionRegion]
     let destination: URL
     let format: OutputFormat
     let pixelArea: Int
@@ -43,7 +44,7 @@ enum ExportCoordinator {
 
     static func run(
         items: [ExportWorkItem],
-        watermark: WatermarkPayload,
+        watermark: WatermarkPayload?,
         settings: ExportSettings,
         isCancelled: @escaping @Sendable () -> Bool,
         onItemStart: @escaping @MainActor @Sendable (UUID) -> Void,
@@ -88,6 +89,7 @@ enum ExportCoordinator {
                                     watermark: watermark,
                                     settings: settings,
                                     placement: item.placement,
+                                    regions: item.regions,
                                     isCancelled: isCancelled
                                 )
                             }

@@ -272,6 +272,43 @@ enum WatermarkCompositor {
         }
     }
 
+    /// Redraws `base` into a fresh sRGB bitmap so exports without a watermark
+    /// still drop source ICC profiles and use the same opaque-white / alpha
+    /// canvas as `compose`.
+    static func flattenForExport(base: CGImage, format: OutputFormat) throws -> CGImage {
+        try flattenForExport(base: base, canvasStyle: .forOutputFormat(format))
+    }
+
+    static func flattenForExport(base: CGImage, canvasStyle: ComposeCanvasStyle) throws -> CGImage {
+        let width = base.width
+        let height = base.height
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmapInfo = canvasStyle == .opaqueWhite
+            ? CGImageAlphaInfo.noneSkipLast.rawValue
+            : CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: srgb,
+            bitmapInfo: bitmapInfo
+        ) else {
+            throw ImagePipelineError.cannotConvertColorSpace
+        }
+        ctx.interpolationQuality = .high
+        if canvasStyle == .opaqueWhite {
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let out = ctx.makeImage() else {
+            throw ImagePipelineError.cannotConvertColorSpace
+        }
+        return out
+    }
+
     static func compose(
         base: CGImage,
         watermark: CGImage,

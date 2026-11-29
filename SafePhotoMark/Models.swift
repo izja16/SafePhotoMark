@@ -128,6 +128,11 @@ struct PhotoItem: Identifiable, Equatable {
     var status: PhotoStatus = .waiting
     var thumbnail: NSImageRef? = nil
     var placement: WatermarkPlacement? = nil
+    var redaction = RedactionHistory()
+    /// Number of auto-detected faces from the last run, or nil if auto-redact
+    /// has not been run on this photo in the current session.
+    var autoDetectionCount: Int? = nil
+    var hasBeenReviewed: Bool = false
 }
 
 /// Thin wrapper so `PhotoItem` does not depend on AppKit at the type-declaration
@@ -198,6 +203,10 @@ struct ExportSettings: Sendable, Equatable {
     var quality: Double
     var stripMetadata: Bool
     var randomRename: Bool
+    var blurEnabled: Bool = false
+    var blurRadiusPercent: Double = BlurSettings.defaultRadiusPercent
+    var redactionEnabled: Bool = false
+    var watermarkEnabled: Bool = true
 }
 
 enum ImageAlpha {

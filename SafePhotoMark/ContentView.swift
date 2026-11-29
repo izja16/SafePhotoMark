@@ -12,7 +12,7 @@ struct ContentView: View {
                 .frame(minWidth: 300)
 
             InspectorPane()
-                .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                .frame(minWidth: 280, idealWidth: 320, maxWidth: 420)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }

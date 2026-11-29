@@ -44,6 +44,62 @@ final class AppModel: ObservableObject {
     @Published var randomRename: Bool = false {
         didSet { persistSettings(immediate: true) }
     }
+    @Published var blurEnabled: Bool = false {
+        didSet {
+            persistSettings(immediate: true)
+            schedulePreviewRefresh()
+        }
+    }
+    @Published var blurRadiusPercent: Double = BlurSettings.defaultRadiusPercent {
+        didSet { persistSettings(); schedulePreviewRefresh() }
+    }
+    @Published var redactionEnabled: Bool = false {
+        didSet {
+            persistSettings(immediate: true)
+            if redactionEnabled {
+                previewInteractionMode = .redact
+            } else if watermarkEnabled {
+                previewInteractionMode = .watermark
+            }
+            schedulePreviewRefresh()
+        }
+    }
+    @Published var watermarkEnabled: Bool = true {
+        didSet {
+            persistSettings(immediate: true)
+            if !watermarkEnabled && previewInteractionMode == .watermark, redactionEnabled {
+                previewInteractionMode = .redact
+            } else if watermarkEnabled && !redactionEnabled {
+                previewInteractionMode = .watermark
+            }
+            schedulePreviewRefresh()
+        }
+    }
+    @Published var redactionTool: RedactionTool = .rectangle {
+        didSet { persistSettings(immediate: true) }
+    }
+    @Published var redactionEffectKind: RedactionEffectKind = .mosaic {
+        didSet { persistSettings(immediate: true) }
+    }
+    @Published var mosaicPercent: Double = RedactionSettings.defaultMosaicPercent {
+        didSet { persistSettings() }
+    }
+    @Published var fillColor: OpaqueColor = .black {
+        didSet { persistSettings(immediate: true) }
+    }
+    @Published var brushWidthPercent: Double = RedactionSettings.defaultBrushPercent {
+        didSet { persistSettings() }
+    }
+    @Published var autoDetectFaces: Bool = true {
+        didSet { persistSettings(immediate: true) }
+    }
+    @Published var previewInteractionMode: PreviewInteractionMode = .watermark
+    @Published var selectedRegionID: RedactionRegion.ID?
+    @Published var isAutoRedacting = false
+    @Published var autoRedactProgressDone = 0
+    @Published var autoRedactProgressTotal = 0
+    @Published var isGeneratingBlurMask = false
+    @Published var blurPreviewNote: String?
     @Published var rememberSettings: Bool = true {
         didSet {
             guard !isRestoringSettings else { return }
@@ -77,7 +133,13 @@ final class AppModel: ObservableObject {
     }
 
     var canStartProcessing: Bool {
-        !photos.isEmpty && watermark != nil && !isProcessing
+        guard !photos.isEmpty, !isProcessing, !isAutoRedacting else { return false }
+        if watermarkEnabled && watermark == nil { return false }
+        return true
+    }
+
+    var allModulesOff: Bool {
+        !blurEnabled && !redactionEnabled && !watermarkEnabled
     }
 
     var waitingCount: Int { photos.filter { if case .waiting = $0.status { return true }; return false }.count }
@@ -99,6 +161,9 @@ final class AppModel: ObservableObject {
     private var outputFolderAccess: SecurityScopedAccess?
     private var watermarkAccess: SecurityScopedAccess?
     private let previewCache = ImageByteCache()
+    private let blurMaskCache = ImageByteCache(countLimit: 24, byteLimit: 64 * 1024 * 1024)
+    private var blurMaskInFlight: URL?
+    private var blurMaskFailures: Set<URL> = []
     private var previewGeneration = 0
     private var processingTask: Task<Void, Never>?
     private var previewWorkItem: DispatchWorkItem?
@@ -254,6 +319,11 @@ final class AppModel: ObservableObject {
         let url = photos[index].url
         photos.remove(at: index)
         previewCache.remove(url)
+        blurMaskCache.remove(url)
+        blurMaskFailures.remove(url.standardizedFileURL)
+        if selectedRegionID != nil, selectedPhotoID == id {
+            selectedRegionID = nil
+        }
         releaseUnusedAccess()
         if selectedPhotoID == id {
             selectedPhotoID = photos.first?.id
@@ -268,6 +338,12 @@ final class AppModel: ObservableObject {
         photos.removeAll()
         selectedPhotoID = nil
         previewCache.removeAll()
+        blurMaskCache.removeAll()
+        blurMaskInFlight = nil
+        blurMaskFailures.removeAll()
+        selectedRegionID = nil
+        isGeneratingBlurMask = false
+        blurPreviewNote = nil
         scopedAccess.removeAll()
         previewImage = nil
         previewCanvasSize = .zero
@@ -277,6 +353,10 @@ final class AppModel: ObservableObject {
 
     func selectPhoto(id: PhotoItem.ID) {
         selectedPhotoID = id
+        selectedRegionID = nil
+        if let index = photos.firstIndex(where: { $0.id == id }) {
+            photos[index].hasBeenReviewed = true
+        }
         schedulePreviewRefresh()
     }
 
@@ -344,12 +424,21 @@ final class AppModel: ObservableObject {
     // MARK: - Processing
 
     func startProcessing() {
-        guard !isProcessing else { return }
-        guard watermark != nil else { return }
+        guard canStartProcessing else { return }
+        if redactionEnabled && !confirmUnreviewedIfNeeded() {
+            return
+        }
         if outputFolder == nil {
             chooseOutputFolder()
         }
-        guard let outputFolder, let payload = watermark?.payload else { return }
+        guard let outputFolder else { return }
+        let payload: WatermarkPayload?
+        if watermarkEnabled {
+            guard let loaded = watermark?.payload else { return }
+            payload = loaded
+        } else {
+            payload = nil
+        }
 
         for index in photos.indices {
             photos[index].status = .waiting
@@ -368,7 +457,11 @@ final class AppModel: ObservableObject {
             outputFormat: outputFormat,
             quality: quality,
             stripMetadata: stripMetadata,
-            randomRename: randomRename
+            randomRename: randomRename,
+            blurEnabled: blurEnabled,
+            blurRadiusPercent: blurRadiusPercent,
+            redactionEnabled: redactionEnabled,
+            watermarkEnabled: watermarkEnabled
         )
         var reserved = Set<String>()
         var items: [ExportWorkItem] = []
@@ -390,6 +483,7 @@ final class AppModel: ObservableObject {
                     id: photo.id,
                     url: photo.url,
                     placement: photo.placement,
+                    regions: settings.redactionEnabled ? photo.redaction.regions : [],
                     destination: destination,
                     format: format,
                     pixelArea: ImageDecoder.pixelArea(of: photo.url) ?? 0
@@ -451,7 +545,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Preview
 
-    private func schedulePreviewRefresh(forceNewRandom: Bool = false) {
+    func schedulePreviewRefresh(forceNewRandom: Bool = false) {
         if forceNewRandom, let id = selectedPhoto?.id, let index = photos.firstIndex(where: { $0.id == id }) {
             if photos[index].placement?.isManual != true {
                 photos[index].placement = nil
@@ -485,7 +579,7 @@ final class AppModel: ObservableObject {
             previewNote = photos.isEmpty ? L10n.string(.previewEmpty) : nil
             return
         }
-        if watermark == nil {
+        if watermarkEnabled && watermark == nil {
             previewNote = L10n.string(.previewNeedWatermark)
         } else {
             previewNote = nil
@@ -493,12 +587,7 @@ final class AppModel: ObservableObject {
 
         let url = photo.url
         if let cached = previewCache.image(for: url) {
-            previewCanvasSize = CGSize(width: cached.width, height: cached.height)
-            previewImage = NSImage(
-                cgImage: cached,
-                size: NSSize(width: cached.width, height: cached.height)
-            )
-            _ = watermarkLayout(canvas: previewCanvasSize)
+            presentComposedPreview(source: cached, url: url, generation: generation)
             return
         }
 
@@ -509,12 +598,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     guard let self, self.previewGeneration == generation else { return }
                     self.previewCache.insert(base.image, for: url)
-                    self.previewCanvasSize = CGSize(width: base.image.width, height: base.image.height)
-                    self.previewImage = NSImage(
-                        cgImage: base.image,
-                        size: NSSize(width: base.image.width, height: base.image.height)
-                    )
-                    _ = self.watermarkLayout(canvas: self.previewCanvasSize)
+                    self.presentComposedPreview(source: base.image, url: url, generation: generation)
                 }
             } catch {
                 await MainActor.run {
@@ -525,6 +609,93 @@ final class AppModel: ObservableObject {
                         .previewFailed,
                         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     )
+                }
+            }
+        }
+    }
+
+    // MARK: - Preview composition
+
+    func previewSourceImage(for url: URL) -> CGImage? {
+        previewCache.image(for: url)
+    }
+
+    fileprivate func presentComposedPreview(source: CGImage, url: URL, generation: Int) {
+        previewCanvasSize = CGSize(width: source.width, height: source.height)
+        let composed = composePreview(source: source, url: url)
+        previewImage = NSImage(
+            cgImage: composed,
+            size: NSSize(width: composed.width, height: composed.height)
+        )
+        if watermarkEnabled {
+            _ = watermarkLayout(canvas: previewCanvasSize)
+        }
+        _ = generation
+    }
+
+    private func composePreview(source: CGImage, url: URL) -> CGImage {
+        var current = source
+        blurPreviewNote = nil
+        if blurEnabled {
+            if let mask = blurMaskCache.image(for: url) {
+                isGeneratingBlurMask = false
+                if let blurred = try? BackgroundBlur.apply(
+                    base: source,
+                    blurMask: mask,
+                    radiusPercent: blurRadiusPercent
+                ) {
+                    current = blurred
+                }
+            } else {
+                requestBlurMask(for: url, source: source)
+            }
+        } else {
+            isGeneratingBlurMask = false
+        }
+        if redactionEnabled, let index = photos.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+            let regions = photos[index].redaction.regions
+            if !regions.isEmpty, let redacted = try? RedactionRenderer.apply(base: current, regions: regions) {
+                current = redacted
+            }
+        }
+        return current
+    }
+
+    private func requestBlurMask(for url: URL, source: CGImage) {
+        let key = url.standardizedFileURL
+        if blurMaskInFlight == key || blurMaskFailures.contains(key) { return }
+        blurMaskInFlight = key
+        isGeneratingBlurMask = true
+        let sendable = SendableCGImage(image: source)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let mask = try BackgroundBlur.makeBlurMask(for: sendable.image)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.blurMaskCache.insert(mask, for: url)
+                    if self.blurMaskInFlight == key {
+                        self.blurMaskInFlight = nil
+                    }
+                    self.isGeneratingBlurMask = false
+                    self.blurPreviewNote = nil
+                    if self.selectedPhoto?.url.standardizedFileURL == key {
+                        self.schedulePreviewRefresh()
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    if self.blurMaskInFlight == key {
+                        self.blurMaskInFlight = nil
+                    }
+                    self.blurMaskFailures.insert(key)
+                    self.isGeneratingBlurMask = false
+                    if self.selectedPhoto?.url.standardizedFileURL == key {
+                        self.blurPreviewNote = L10n.format(
+                            .blurFailed,
+                            (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        )
+                    }
                 }
             }
         }
@@ -639,6 +810,21 @@ final class AppModel: ObservableObject {
         playCompletionSound = snapshot.playCompletionSound
         stripMetadata = snapshot.stripMetadata
         randomRename = snapshot.randomRename
+        blurEnabled = snapshot.blurEnabled
+        blurRadiusPercent = snapshot.blurRadiusPercent
+        redactionEnabled = snapshot.redactionEnabled
+        watermarkEnabled = snapshot.watermarkEnabled
+        redactionTool = snapshot.redactionTool
+        redactionEffectKind = snapshot.redactionEffectKind
+        mosaicPercent = snapshot.mosaicPercent
+        fillColor = snapshot.fillColor
+        brushWidthPercent = snapshot.brushWidthPercent
+        autoDetectFaces = snapshot.autoDetectFaces
+        if redactionEnabled {
+            previewInteractionMode = .redact
+        } else {
+            previewInteractionMode = .watermark
+        }
     }
 
     private func currentSnapshot() -> SettingsSnapshot {
@@ -651,7 +837,17 @@ final class AppModel: ObservableObject {
             quality: quality,
             playCompletionSound: playCompletionSound,
             stripMetadata: stripMetadata,
-            randomRename: randomRename
+            randomRename: randomRename,
+            blurEnabled: blurEnabled,
+            blurRadiusPercent: blurRadiusPercent,
+            redactionEnabled: redactionEnabled,
+            watermarkEnabled: watermarkEnabled,
+            redactionTool: redactionTool,
+            redactionEffectKind: redactionEffectKind,
+            mosaicPercent: mosaicPercent,
+            fillColor: fillColor,
+            brushWidthPercent: brushWidthPercent,
+            autoDetectFaces: autoDetectFaces
         )
     }
 

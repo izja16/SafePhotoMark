@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-Hant.md) · **English** · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-**Watermark your photos and clear capture data that could give you away.**
+**Watermark your photos, optionally blur the background or redact sensitive areas, and clear capture data that could give you away.**
 
 A native Apple Silicon app that batch-processes common formats such as HEIF, JPEG, and PNG on your Mac. Watermarks can be placed at random, away from the center of the frame. Capture data such as camera settings, time, and location is stripped on export by default.
 
@@ -24,6 +24,11 @@ The Chinese name is **脱敏水印**. It requires **Apple M1 or later**, and mac
 
 ## Features
 
+- **Three module toggles:** Watermark, Background blur, and Mosaic/redaction. Turning a module off collapses its options and skips that step.
+- **Background blur:** Uses the system’s on-device Vision framework / Neural Engine to lift the salient foreground, with an adjustable blur amount. It runs offline, uses no third-party model, and uploads nothing.
+- **Manual redaction:** Brush, rectangle, and circle tools, with mosaic or solid color fills, undo/redo, and per-photo review in a batch.
+- **Automatic face redaction:** Can detect and redact faces as an aid. It may miss faces or mark the wrong area, so review the results before export. Automatic license-plate detection is not available yet.
+- **Pipeline:** Original → blur (if on) → redaction (if on) → watermark (if on) → output settings. The watermark stays sharp.
 - **Batch watermarks:** Overlay a transparent PNG or SVG, with size and opacity controls, on many photos at once.
 - **Metadata removal (on by default):** Clears camera data, capture time, location, and more. Turn it off to keep as much capture data as possible; the embedded thumbnail is still dropped, and orientation is normalized.
 - **Placement:** Switch between Manual, Random, and Fixed in one row. Drag the mark in the preview; Random keeps it out of the center 30% and fully on the canvas; Fixed uses a nine-cell grid.
@@ -35,9 +40,9 @@ The Chinese name is **脱敏水印**. It requires **Apple M1 or later**, and mac
 
 ## Download and install
 
-Version **3.0** requires **Apple M1 or later**, and macOS 14 or later.
+Version **4.0** requires **Apple M1 or later**, and macOS 14 or later.
 
-1. Download `SafePhotoMark-3.0.dmg` from [Releases](https://github.com/izja16/SafePhotoMark/releases/latest).
+1. Download `SafePhotoMark-4.0.dmg` from [Releases](https://github.com/izja16/SafePhotoMark/releases/latest).
 2. Open the disk image and drag “Safe Photo Mark” into the Applications folder.
 3. The first time you open it, **right-click (or Control-click) the icon and choose Open**, then confirm. The package is not notarized by Apple, so a regular double-click may be blocked. The app itself is not damaged.
 
@@ -45,9 +50,9 @@ Website: [izja16.github.io/SafePhotoMark](https://izja16.github.io/SafePhotoMark
 
 ## Android edition (public beta)
 
-The Android edition is also at **3.0**, for phones and tablets. It likewise **runs offline and uploads nothing**. This is a public beta with many known issues; please wait for the official release.
+The Android edition is still the **3.0** public beta, for phones and tablets. It likewise **runs offline and uploads nothing**. This is a public beta with many known issues; please wait for the official release.
 
-It requires **Android 8.0 or later**. Download `SafePhotoMark-3.0.apk` from [Releases](https://github.com/izja16/SafePhotoMark/releases/latest). If Android blocks “unknown sources,” allow that install. This does not mean the APK is damaged.
+It requires **Android 8.0 or later**. Download [`SafePhotoMark-3.0.apk`](https://github.com/izja16/SafePhotoMark/releases/download/v3.0/SafePhotoMark-3.0.apk). If Android blocks “unknown sources,” allow that install. This does not mean the APK is damaged.
 
 Source is in the [`android/`](android/) directory.
 
